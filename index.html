@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VaultMetric AI - Coach Perche</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            background-color: #0d0d11;
+            color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 15px;
+            text-align: center;
+        }
+        h1 {
+            font-size: 1.5rem;
+            color: #00e5ff;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        #canvas-container {
+            position: relative;
+            width: 100%;
+            max-width: 480px;
+            margin: 0 auto;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            border: 2px solid #1f1f2e;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            background-color: #151518;
+        }
+        video {
+            display: none;
+        }
+        #hud {
+            max-width: 450px;
+            margin: 15px auto;
+            background: #151518;
+            padding: 15px;
+            border-radius: 12px;
+            border: 1px solid #1f1f2e;
+        }
+        .metric-box {
+            font-size: 1.1rem;
+            margin-bottom: 8px;
+        }
+        .value {
+            font-weight: bold;
+            color: #00e5ff;
+            font-size: 1.3rem;
+        }
+        #coach-text {
+            margin-top: 10px;
+            font-size: 1rem;
+            font-style: italic;
+            color: #ff3d00;
+            padding: 8px;
+            border-top: 1px solid #1f1f2e;
+        }
+        .status-ok { color: #00e676 !important; }
+        .status-alert { color: #ff3d00 !important; }
+    </style>
+</head>
+<body>
+
+    <h1>⚡ VaultMetric AI </h1>
+    
+    <div id="canvas-container">
+        <video id="video" playsinline autoplay muted></video>
+        <canvas id="output_canvas" width="480" height="640"></canvas>
+    </div>
+
+    <div id="hud">
+        <div class="metric-box">Angle Bras Haut : <span id="angle-val" class="value">--°</span></div>
+        <div class="metric-box">Phase détectée : <span id="phase-val" class="value" style="color:#ffea00;">ATTENTE</span></div>
+        <div id="coach-text">Positionnez le téléphone de profil pour démarrer.</div>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        
+        const angleVal = document.getElementById('angle-val');
+        const phaseVal = document.getElementById('phase-val');
+        const coachText = document.getElementById('coach-text');
+
+        let vocalEnCours = false;
+
+        // Fonction pour activer la voix du téléphone
+        function parler(message) {
+            if (vocalEnCours) return;
+            vocalEnCours = true;
+            const parole = new SpeechSynthesisUtterance(message);
+            parole.lang = 'fr-FR';
+            parole.rate = 1.1; 
+            parole.onend = () => { vocalEnCours = false; };
+            window.speechSynthesis.speak(parole);
+        }
+
+        // Calcul d'angle trigonométrique entre 3 articulations
+        function calculerAngle(p1, p2, p3) {
+            let ab = { x: p1.x - p2.x, y: p1.y - p2.y };
+            let cb = { x: p3.x - p2.x, y: p3.y - p2.y };
+            let dot = ab.x * cb.x + ab.y * cb.y;
+            let normA = Math.sqrt(ab.x * ab.x + ab.y * ab.y);
+            let normB = Math.sqrt(cb.x * cb.x + cb.y * cb.y);
+            let angle = Math.acos(dot / (normA * normB + 1e-6));
+            return angle * (180 / Math.PI);
+        }
+
+        function onResults(results) {
+            // Dessiner l'image de la caméra en miroir
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.translate(canvasElement.width, 0);
+            canvasCtx.scale(-1, 1);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.restore();
+
+            if (results.poseLandmarks) {
+                const lm = results.poseLandmarks;
+                
+                // Points MediaPipe : 16 = Poignet Droit, 12 = Épaule Droite, 24 = Hanche Droite
+                const main = lm[16];
+                const epaule = lm[12];
+                const hanche = lm[24];
+
+                // Si les points principaux sont visibles
+                if (main.visibility > 0.5 && epaule.visibility > 0.5 && hanche.visibility > 0.5) {
+                    
+                    let angleBras = calculerAngle(main, epaule, hanche);
+                    angleVal.innerText = Math.round(angleBras) + "°";
+
+                    // Inversion de l'axe Y sur écran (0 est en haut)
+                    // Si la main passe au-dessus de l'épaule -> Phase Impulsion/Saut
+                    if (main.y < epaule.y) {
+                        phaseVal.innerText = "IMPULSION";
+                        
+                        if (angleBras < 165) {
+                            angleVal.className = "value status-alert";
+                            coachText.innerText = "📢 BRAS PASSIF ! Pousse vers le haut !";
+                            parler("Bras passif ! Pousse vers le haut !");
+                        } else {
+                            angleVal.className = "value status-ok";
+                            coachText.innerText = "👍 Bon alignement, continue !";
+                        }
+                    } else {
+                        phaseVal.innerText = "ATTENTE";
+                    }
+                }
+            }
+        }
+
+        // Configuration de l'IA de tracking
+        const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+        
+        pose.setOptions({
+            modelComplexity: 1,
+            smoothLandmarks: true,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        pose.onResults(onResults);
+
+        // Lancement de la caméra mobile
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await pose.send({image: videoElement});
+            },
+            width: 480,
+            height: 640
+        });
+        camera.start();
+    </script>
+</body>
+</html>
